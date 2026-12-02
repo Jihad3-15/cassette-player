@@ -59,5 +59,24 @@ abstract class LibraryRepository {
   Future<void> savePlaybackPosition(int positionMs);
   Future<PlaybackSnapshot?> loadPlaybackSnapshot();
 
+  // ---- Settings (key/value, e.g. backgrounds) ----
+  Future<String?> getSetting(String key);
+
+  /// All settings whose key starts with [prefix].
+  Future<Map<String, String>> settingsWithPrefix(String prefix);
+
+  /// Stores [value] under [key]; null removes the key. Emits on
+  /// [settingChanges] (not on [changes]).
+  Future<void> setSetting(String key, String? value);
+
+  /// Emits the key of every setting written.
+  Stream<String> get settingChanges;
+
+  // ---- YouTube sources (YouTube build only) ----
+  /// Content hash of the library track downloaded from [videoId], or null if
+  /// it was never downloaded or that track has since been deleted.
+  Future<String?> hashForYouTubeVideo(String videoId);
+  Future<void> recordYouTubeVideo(String videoId, String contentHash);
+
   Future<void> close();
 }

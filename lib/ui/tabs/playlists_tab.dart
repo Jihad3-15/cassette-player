@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 
 import '../../core/models.dart';
 import '../../data/library_repository.dart';
+import '../backgrounds/background_picker_page.dart';
+import '../backgrounds/background_store.dart';
 import '../feedback.dart';
 import '../format.dart';
 import '../track_actions.dart';
@@ -34,6 +36,7 @@ Future<void> renamePlaylistFlow(BuildContext context, Playlist playlist) async {
 /// Returns true if the playlist was deleted.
 Future<bool> deletePlaylistFlow(BuildContext context, Playlist playlist) async {
   final repo = context.read<LibraryRepository>();
+  final backgrounds = BackgroundStore.of(context);
   final messenger = ScaffoldMessenger.maybeOf(context);
   final ok = await showConfirmDialog(
     context,
@@ -44,6 +47,13 @@ Future<bool> deletePlaylistFlow(BuildContext context, Playlist playlist) async {
   try {
     await repo.deletePlaylist(playlist.id);
     showSnack(messenger, 'Deleted "${playlist.name}"');
+    // Forget its background (and delete its copied photo). Cosmetic only, so
+    // a failure here doesn't fail the delete.
+    try {
+      await backgrounds.save(BackgroundStore.playlistKey(playlist.id), null);
+    } catch (_) {
+      // Ignored; leftover photos are cleaned up on the next app start.
+    }
     return true;
   } catch (e) {
     showSnack(messenger, "Couldn't delete playlist: $e");
@@ -51,7 +61,7 @@ Future<bool> deletePlaylistFlow(BuildContext context, Playlist playlist) async {
   }
 }
 
-enum _PlaylistMenu { rename, delete }
+enum _PlaylistMenu { rename, background, delete }
 
 class PlaylistsTab extends StatelessWidget {
   const PlaylistsTab({super.key});
@@ -100,6 +110,8 @@ class PlaylistsTab extends StatelessWidget {
                     switch (m) {
                       case _PlaylistMenu.rename:
                         renamePlaylistFlow(context, p);
+                      case _PlaylistMenu.background:
+                        openPlaylistBackgroundPicker(context, p.id, p.name);
                       case _PlaylistMenu.delete:
                         deletePlaylistFlow(context, p);
                     }
@@ -107,6 +119,9 @@ class PlaylistsTab extends StatelessWidget {
                   itemBuilder: (context) => const [
                     PopupMenuItem(
                         value: _PlaylistMenu.rename, child: Text('Rename')),
+                    PopupMenuItem(
+                        value: _PlaylistMenu.background,
+                        child: Text('Background')),
                     PopupMenuItem(
                         value: _PlaylistMenu.delete, child: Text('Delete')),
                   ],
@@ -158,6 +173,8 @@ class PlaylistDetailPage extends StatelessWidget {
           subtitle: 'Playlist',
           headerIcon: Icons.queue_music_rounded,
           tracks: tracks,
+          // Own background, or the home one if none is set.
+          background: (store) => store.forPlaylist(p.id),
           emptyMessage:
               'This playlist is empty. Add songs with "Add to playlist" '
               'from any song menu.',
@@ -166,6 +183,12 @@ class PlaylistDetailPage extends StatelessWidget {
               tooltip: 'Rename',
               icon: const Icon(Icons.edit_outlined),
               onPressed: () => renamePlaylistFlow(context, p),
+            ),
+            IconButton(
+              tooltip: 'Background',
+              icon: const Icon(Icons.wallpaper_outlined),
+              onPressed: () =>
+                  openPlaylistBackgroundPicker(context, p.id, p.name),
             ),
             IconButton(
               tooltip: 'Delete playlist',

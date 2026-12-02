@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
+import '../backgrounds/background_layer.dart';
 import '../format.dart';
 import '../track_actions.dart';
 import 'artwork.dart';
@@ -19,6 +20,7 @@ class TrackListPage extends StatelessWidget {
     this.headerIcon,
     this.actions = const [],
     this.emptyMessage = 'No songs here yet.',
+    this.background,
   });
 
   final String title;
@@ -31,6 +33,10 @@ class TrackListPage extends StatelessWidget {
   final IconData? headerIcon;
   final List<Widget> actions;
   final String emptyMessage;
+
+  /// Optional custom background (e.g. a playlist's). When null the page uses
+  /// the plain theme background.
+  final BackgroundResolver? background;
 
   @override
   Widget build(BuildContext context) {
@@ -50,7 +56,7 @@ class TrackListPage extends StatelessWidget {
           )
         : Artwork(path: artworkPath, size: 120, borderRadius: 16);
 
-    return Scaffold(
+    final scaffold = Scaffold(
       appBar: AppBar(actions: actions),
       bottomNavigationBar: const SafeArea(top: false, child: MiniPlayer()),
       body: CustomScrollView(
@@ -102,7 +108,7 @@ class TrackListPage extends StatelessWidget {
                     child: FilledButton.icon(
                       onPressed: tracks.isEmpty
                           ? null
-                          : () => playList(context, tracks, 0),
+                          : () => playList(context, tracks, 0, shuffle: false),
                       icon: const Icon(Icons.play_arrow_rounded),
                       label: const Text('Play'),
                     ),
@@ -143,5 +149,9 @@ class TrackListPage extends StatelessWidget {
         ],
       ),
     );
+
+    final resolve = background;
+    if (resolve == null) return scaffold;
+    return BackgroundScope(resolve: resolve, child: scaffold);
   }
 }

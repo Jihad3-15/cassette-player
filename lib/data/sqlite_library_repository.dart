@@ -13,7 +13,7 @@ class SqliteLibraryRepository implements LibraryRepository {
   /// Absolute path of the database file.
   final String databasePath;
 
-  static const int _schemaVersion = 1;
+  static const int _schemaVersion = 2;
 
   /// Max number of `?` placeholders per statement. Old Android SQLite builds
   /// cap this at 999, so stay well below.
@@ -72,6 +72,7 @@ class SqliteLibraryRepository implements LibraryRepository {
   static Future<void> _onCreate(Database db, int version) async {
     final batch = db.batch();
     _createSchemaV1(batch);
+    _createSchemaV2(batch);
     await batch.commit(noResult: true);
   }
 
@@ -80,8 +81,27 @@ class SqliteLibraryRepository implements LibraryRepository {
     int oldVersion,
     int newVersion,
   ) async {
-    // Only version 1 exists. Future migrations go here, e.g.
-    // if (oldVersion < 2) { ... }
+    if (oldVersion < 2) {
+      final batch = db.batch();
+      _createSchemaV2(batch);
+      await batch.commit(noResult: true);
+    }
+  }
+
+  /// v2: key/value settings (backgrounds etc.) and which YouTube video each
+  /// downloaded track came from (to skip re-downloading the same video).
+  static void _createSchemaV2(Batch batch) {
+    batch.execute('''
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+)''');
+    batch.execute('''
+CREATE TABLE IF NOT EXISTS youtube_sources (
+  video_id TEXT PRIMARY KEY,
+  content_hash TEXT NOT NULL,
+  added_at INTEGER NOT NULL
+)''');
   }
 
   static void _createSchemaV1(Batch batch) {
@@ -175,6 +195,58 @@ CREATE TABLE playback_state (
   @override
   Stream<void> get changes => _changes.stream;
 
+  final StreamController<String> _settingChanges =
+      StreamController<String>.broadcast();
+
+  @override
+  Stream<String> get settingChanges => _settingChanges.stream;
+
+  @override
+  Future<String?> getSetting(String key) async {
+    final rows = await _database.rawQuery(
+        'SELECT value FROM settings WHERE key = ?', [key]);
+    return rows.isEmpty ? null : rows.first['value'] as String?;
+  }
+
+  @override
+  Future<Map<String, String>> settingsWithPrefix(String prefix) async {
+    final rows = await _database.rawQuery(
+        "SELECT key, value FROM settings WHERE substr(key, 1, ?) = ?",
+        [prefix.length, prefix]);
+    return {
+      for (final r in rows) r['key'] as String: r['value'] as String,
+    };
+  }
+
+  @override
+  Future<void> setSetting(String key, String? value) async {
+    if (value == null) {
+      await _database.rawDelete('DELETE FROM settings WHERE key = ?', [key]);
+    } else {
+      await _database.rawInsert(
+          'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)',
+          [key, value]);
+    }
+    if (!_settingChanges.isClosed) _settingChanges.add(key);
+  }
+
+  @override
+  Future<String?> hashForYouTubeVideo(String videoId) async {
+    final rows = await _database.rawQuery('''
+SELECT s.content_hash AS h FROM youtube_sources s
+JOIN tracks t ON t.content_hash = s.content_hash
+WHERE s.video_id = ? LIMIT 1''', [videoId]);
+    return rows.isEmpty ? null : rows.first['h'] as String?;
+  }
+
+  @override
+  Future<void> recordYouTubeVideo(String videoId, String contentHash) async {
+    await _database.rawInsert(
+        'INSERT OR REPLACE INTO youtube_sources (video_id, content_hash, added_at) '
+        'VALUES (?, ?, ?)',
+        [videoId, contentHash, DateTime.now().millisecondsSinceEpoch]);
+  }
+
   @override
   Future<void> close() async {
     final db = _db;
@@ -183,6 +255,7 @@ CREATE TABLE playback_state (
       await db.close();
     }
     await _changes.close();
+    await _settingChanges.close();
   }
 
   // ---------------------------------------------------------------------------

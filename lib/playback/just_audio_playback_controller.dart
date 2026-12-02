@@ -37,10 +37,26 @@ class JustAudioPlaybackController extends PlaybackController {
       // Errors (e.g. a corrupt file) are skipped by maxSkipsOnError; listening
       // here just makes sure the UI refreshes afterwards.
       ..add(_player.errorStream.listen((_) => _notify(), onError: (Object _) {}));
+    _watchdog = Timer.periodic(_watchdogInterval, (_) => _checkStall());
   }
 
   static const _positionSaveInterval = Duration(seconds: 5);
   static const _restartThreshold = Duration(seconds: 3);
+
+  /// Longest a single queue/transport operation may hold the lock. If a
+  /// platform call never answers, later commands still run instead of every
+  /// button going dead until the app is restarted.
+  static const _opTimeout = Duration(seconds: 15);
+
+  /// How often the stall watchdog checks that playback is moving, and how
+  /// many checks in a row without progress count as stuck (~15 s).
+  static const _watchdogInterval = Duration(seconds: 5);
+  static const _stallChecks = 3;
+
+  /// At most this many automatic recoveries within [_recoveryWindow], so a
+  /// file that can never play doesn't cause an endless reload loop.
+  static const _maxRecoveries = 3;
+  static const _recoveryWindow = Duration(minutes: 2);
 
   final LibraryRepository _repo;
   final AudioPlayer _player;
@@ -58,6 +74,16 @@ class JustAudioPlaybackController extends PlaybackController {
   int? _lastIndex;
   bool _handlingCompletion = false;
   Timer? _positionTimer;
+  Timer? _watchdog;
+
+  /// True while the user expects audio (pressed play and hasn't paused).
+  /// Unlike [AudioPlayer.playing], this survives the engine dropping to idle
+  /// after an error or the OS tearing the decoder down.
+  bool _wantPlaying = false;
+  Duration? _lastWatchPosition;
+  int _stalledChecks = 0;
+  bool _recovering = false;
+  final List<DateTime> _recoveries = [];
 
   Future<void> _lock = Future<void>.value();
   Future<void> _saveChain = Future<void>.value();
@@ -182,11 +208,12 @@ class JustAudioPlaybackController extends PlaybackController {
 
   @override
   Future<void> playTracks(List<Track> tracks,
-          {int startIndex = 0, bool shuffle = false}) =>
-      _run(() => _playTracksImpl(tracks, startIndex: startIndex, shuffle: shuffle));
+          {int? startIndex, bool? shuffle}) =>
+      _run(() => _playTracksImpl(tracks,
+          startIndex: startIndex, shuffle: shuffle ?? _shuffle));
 
   Future<void> _playTracksImpl(List<Track> tracks,
-      {required int startIndex, required bool shuffle}) async {
+      {required int? startIndex, required bool shuffle}) async {
     final entries = <_Entry>[];
     var start = 0;
     for (var i = 0; i < tracks.length; i++) {
@@ -198,6 +225,8 @@ class JustAudioPlaybackController extends PlaybackController {
       return;
     }
     if (start >= entries.length) start = entries.length - 1;
+    // "Shuffle" with no song picked: start on a random song, not song 1.
+    if (startIndex == null && shuffle) start = _random.nextInt(entries.length);
 
     _shuffle = shuffle;
     _original = entries;
@@ -225,12 +254,17 @@ class JustAudioPlaybackController extends PlaybackController {
         if (_order.isEmpty) return;
         if (_player.processingState == ProcessingState.completed) {
           await _player.seek(Duration.zero, index: currentIndex);
+        } else if (_player.processingState == ProcessingState.idle) {
+          // The engine was torn down (error, OS reclaimed the decoder):
+          // reload where we were instead of silently doing nothing.
+          await _reloadAt(currentIndex, _player.position);
         }
         _startPlayback();
       });
 
   @override
   Future<void> pause() => _run(() async {
+        _wantPlaying = false;
         await _player.pause();
         _savePosition();
       });
@@ -375,9 +409,10 @@ class JustAudioPlaybackController extends PlaybackController {
     final result = _lock.then((_) async {
       if (_disposed) return;
       try {
-        await op();
+        await op().timeout(_opTimeout);
       } catch (_) {
-        // Engine failures (interrupted loads, platform errors) are not fatal.
+        // Engine failures (interrupted loads, platform errors, a platform
+        // call that never answered) are not fatal.
       }
     });
     _lock = result;
@@ -385,8 +420,90 @@ class JustAudioPlaybackController extends PlaybackController {
   }
 
   void _startPlayback() {
+    _wantPlaying = true;
+    _stalledChecks = 0;
+    _lastWatchPosition = null;
     // AudioPlayer.play() only completes when playback stops, so don't await.
     unawaited(_player.play().catchError((Object _) {}));
+  }
+
+  /// Reloads the whole source list and positions it at [index]/[position].
+  Future<void> _reloadAt(int index, Duration position) async {
+    if (_order.isEmpty) return;
+    final i = index.clamp(0, _order.length - 1);
+    await _player.setAudioSources(
+      _order.map(_sourceFor).toList(),
+      initialIndex: i,
+      initialPosition: position < Duration.zero ? Duration.zero : position,
+    );
+  }
+
+  // ---------------------------------------------------------- stall watchdog
+
+  /// Runs every few seconds. If the user expects music but the position
+  /// hasn't moved for ~15 s (decoder died, audio output lost, engine stuck
+  /// idle after an error), reload the current track where it stopped and
+  /// keep playing. This is what used to need an app restart.
+  void _checkStall() {
+    if (_disposed || _recovering || !_wantPlaying || _order.isEmpty) {
+      _stalledChecks = 0;
+      _lastWatchPosition = null;
+      return;
+    }
+    final state = _player.processingState;
+    if (state == ProcessingState.completed) {
+      _stalledChecks = 0;
+      return;
+    }
+    final pos = _player.position;
+    final moved = _lastWatchPosition == null || pos != _lastWatchPosition;
+    _lastWatchPosition = pos;
+    // Paused by the system (audio focus lost to a call or another app, or
+    // headphones unplugged) is not a stall: the user just presses play.
+    final systemPaused = !_player.playing && state == ProcessingState.ready;
+    if (moved || systemPaused) {
+      _stalledChecks = 0;
+      if (systemPaused) _wantPlaying = false;
+      return;
+    }
+    _stalledChecks++;
+    if (_stalledChecks >= _stallChecks) {
+      _stalledChecks = 0;
+      unawaited(_recover(pos));
+    }
+  }
+
+  Future<void> _recover(Duration at) {
+    final now = DateTime.now();
+    _recoveries.removeWhere((t) => now.difference(t) > _recoveryWindow);
+    if (_recoveries.length >= _maxRecoveries) {
+      // Same spot keeps failing: skip to the next track instead.
+      _recoveries.clear();
+      return _run(() async {
+        if (_order.isEmpty) return;
+        var next = currentIndex + 1;
+        if (next >= _order.length) {
+          if (_repeat == RepeatMode.off) {
+            _wantPlaying = false;
+            await _player.pause();
+            return;
+          }
+          next = 0;
+        }
+        await _reloadAt(next, Duration.zero);
+        _startPlayback();
+      });
+    }
+    _recoveries.add(now);
+    _recovering = true;
+    return _run(() async {
+      try {
+        await _reloadAt(currentIndex, at);
+        _startPlayback();
+      } finally {
+        _recovering = false;
+      }
+    });
   }
 
   _Entry _newEntry(Track track) => _Entry(_nextKey++, track);
@@ -423,6 +540,7 @@ class JustAudioPlaybackController extends PlaybackController {
   }
 
   Future<void> _clearQueue() async {
+    _wantPlaying = false;
     _original = [];
     _order = [];
     _lastIndex = null;
@@ -482,6 +600,9 @@ class JustAudioPlaybackController extends PlaybackController {
     }
     if (state.playing != _lastPlaying) {
       _lastPlaying = state.playing;
+      // Play pressed on the notification, lock screen or headset bypasses
+      // this class, so track the user's intent from the engine too.
+      if (state.playing) _wantPlaying = true;
       if (state.playing) {
         _positionTimer?.cancel();
         _positionTimer =
@@ -499,6 +620,7 @@ class JustAudioPlaybackController extends PlaybackController {
   /// player loops and never completes): stop on the last track, paused, at 0.
   void _handleCompletion() {
     _handlingCompletion = true;
+    _wantPlaying = false;
     unawaited(_run(() async {
       try {
         await _player.pause();
@@ -560,6 +682,7 @@ class JustAudioPlaybackController extends PlaybackController {
     _savePosition();
     _disposed = true;
     _positionTimer?.cancel();
+    _watchdog?.cancel();
     for (final s in _subscriptions) {
       unawaited(s.cancel());
     }

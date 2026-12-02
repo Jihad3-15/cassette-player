@@ -9,7 +9,11 @@ Future<void> initAudioBackground() async {
     await JustAudioBackground.init(
       androidNotificationChannelId: 'com.jihad.cassette.channel.audio',
       androidNotificationChannelName: 'Playback',
-      androidNotificationOngoing: true,
+      // Keep the playback service in the foreground even while paused, so
+      // Android doesn't kill it (which used to stop the music after a while
+      // and leave the controls dead until the app was reopened).
+      androidNotificationOngoing: false,
+      androidStopForegroundOnPause: false,
     );
   } catch (_) {
     // Background controls are unavailable; foreground playback still works.

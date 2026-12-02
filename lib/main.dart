@@ -28,6 +28,7 @@ Future<void> main() async {
   runApp(
     MultiProvider(
       providers: [
+        Provider<AppPaths>.value(value: paths),
         Provider<LibraryRepository>.value(value: repo),
         Provider<ImportService>.value(value: importer),
         ChangeNotifierProvider<PlaybackController>.value(value: player),

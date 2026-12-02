@@ -12,13 +12,21 @@ import 'widgets/dialogs.dart';
 enum TrackAction { playNext, addToQueue, addToPlaylist, removeFromPlaylist, delete }
 
 /// Plays [tracks] starting at [index], reporting errors in a SnackBar.
+///
+/// shuffle: true (the Shuffle buttons) shuffles the whole list and starts on a
+/// random track; false plays in order; null (tapping a song) starts on the
+/// tapped song and keeps whatever shuffle setting is on.
 void playList(BuildContext context, List<Track> tracks, int index,
-    {bool shuffle = false}) {
+    {bool? shuffle}) {
   if (tracks.isEmpty) return;
   final playback = context.read<PlaybackController>();
   runGuarded(
     context,
-    () => playback.playTracks(tracks, startIndex: index, shuffle: shuffle),
+    () => playback.playTracks(
+      tracks,
+      startIndex: shuffle == true ? null : index,
+      shuffle: shuffle,
+    ),
     errorMessage: "Couldn't play",
   );
 }

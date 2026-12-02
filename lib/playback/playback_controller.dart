@@ -23,7 +23,13 @@ abstract class PlaybackController extends ChangeNotifier {
   Duration get position;
   Stream<Duration> get positionStream;
 
-  Future<void> playTracks(List<Track> tracks, {int startIndex = 0, bool shuffle = false});
+  /// Replaces the queue with [tracks] and starts playing.
+  ///
+  /// [shuffle]: true turns shuffle on, false turns it off, null keeps the
+  /// current shuffle setting. [startIndex] is the track to start with; when it
+  /// is null and the queue is shuffled, playback starts on a random track
+  /// (that's what "Shuffle" buttons want), otherwise on the first track.
+  Future<void> playTracks(List<Track> tracks, {int? startIndex, bool? shuffle});
   Future<void> play();
   Future<void> pause();
   Future<void> togglePlay();

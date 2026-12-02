@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../core/features.dart';
+import 'backgrounds/background_layer.dart';
 import 'import_flow.dart';
 import 'search_page.dart';
+import 'settings_page.dart';
 import 'tabs/albums_tab.dart';
 import 'tabs/artists_tab.dart';
 import 'tabs/playlists_tab.dart';
@@ -48,6 +50,14 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    // Custom background from Settings ('bg.home'), behind every tab.
+    return BackgroundScope(
+      resolve: (store) => store.home,
+      child: _buildScaffold(context, theme),
+    );
+  }
+
+  Widget _buildScaffold(BuildContext context, ThemeData theme) {
     return Scaffold(
       appBar: AppBar(
         title: Row(
@@ -83,6 +93,13 @@ class _HomePageState extends State<HomePage> {
               icon: const Icon(Icons.link),
               onPressed: () => showYouTubeImport(context),
             ),
+          IconButton(
+            tooltip: 'Settings',
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
+            ),
+          ),
         ],
       ),
       body: LibraryBuilder<int>(
