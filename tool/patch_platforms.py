@@ -374,6 +374,32 @@ def patch_min_sdk() -> None:
     write_if_changed(path, old, text)
 
 
+# receive_sharing_intent 1.9 compiles against Android SDK 37 and requires the
+# app to as well. compileSdk only decides which APIs the build can see; it
+# doesn't change targetSdk or which phones can install the app.
+MIN_COMPILE_SDK = 37
+
+
+def patch_compile_sdk() -> None:
+    app = ROOT / "android/app"
+    candidates = [p for p in (app / "build.gradle.kts", app / "build.gradle") if p.is_file()]
+    if not candidates:
+        fail("android/app/build.gradle(.kts) not found")
+    path = candidates[0]
+    old = read(path)
+    pattern = re.compile(r"^(\s*)(compileSdk(?:Version)?)(\s*=\s*|\s+)([^\s/]+)", re.M)
+    m = pattern.search(old)
+    if not m:
+        fail(f"{path.relative_to(ROOT)}: compileSdk line not found")
+    value = m.group(4)
+    if value.isdigit() and int(value) >= MIN_COMPILE_SDK:
+        return
+    # flutter.compileSdkVersion is 36 on current stable; pin the minimum.
+    text = old[: m.start(4)] + str(MIN_COMPILE_SDK) + old[m.end(4):]
+    note(f"{path.relative_to(ROOT)}: compileSdk {value} -> {MIN_COMPILE_SDK}")
+    write_if_changed(path, old, text)
+
+
 # --------------------------------------------------------------------------- #
 # iOS
 # --------------------------------------------------------------------------- #
@@ -461,6 +487,7 @@ def main() -> None:
     write_data_extraction_rules()
     patch_main_activity()
     patch_min_sdk()
+    patch_compile_sdk()
 
     print("patch_platforms: iOS")
     patch_info_plist()
