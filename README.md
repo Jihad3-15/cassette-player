@@ -39,3 +39,6 @@ To build locally with Flutter installed, run `bash tool/bootstrap_platforms.sh`,
 ## Personal YouTube build
 
 Every push also builds `Cassette-YouTube.apk` and `Cassette-YouTube-unsigned.ipa` with the YouTube feature switched on. They are attached to the workflow run in the Actions tab (signed-in GitHub users only), not to the public release. YouTube changes its systems often, so this feature will break from time to time until the extractor library is updated.
+
+- **Several links and playlists.** Paste one or more video links (one per line is easiest) or a `youtube.com/playlist?list=...` link. Playlists are capped at the first 100 videos. Videos are saved one after another with a status for each, and Cancel stops the current download and skips the rest. A video you already downloaded (and still have in the library) is skipped without downloading it again. Keep Cassette open while a queue runs, because Android may stop downloads when the app is in the background.
+- **Share to Cassette (Android).** In the YouTube app, tap Share, then Cassette. Cassette opens with the Add from YouTube sheet already filled in. Only the YouTube APK registers this share target. On iPhone there is no share target, because it would need a Share Extension, so paste the link instead.

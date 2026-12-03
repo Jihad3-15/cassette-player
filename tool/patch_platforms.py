@@ -13,6 +13,9 @@ Sources followed:
   https://github.com/ryanheise/audio_service/blob/minor/audio_service/README.md
 - file_picker wiki, Setup -> iOS (NSAppleMusicUsageDescription for FileType.audio)
   https://github.com/miguelpruivo/flutter_file_picker/wiki/Setup#ios
+- receive_sharing_intent README, "Android" (ACTION_SEND text intent-filter,
+  launchMode singleTask) -- YouTube build only
+  https://github.com/KasemJaffer/receive_sharing_intent/blob/master/README.md
 
 Standard library only.
 """
@@ -86,6 +89,19 @@ DATA_EXTRACTION_RULES = """\
         <exclude domain="external" path="." />
     </device-transfer>
 </data-extraction-rules>
+"""
+
+# "Share to Cassette" (YouTube build only): receive links shared as plain
+# text, e.g. Share -> Cassette in the YouTube app. Handled by
+# receive_sharing_intent; the marker comment lets a non-YouTube run remove it.
+SHARE_MARKER = "<!-- Share to Cassette (YouTube build) -->"
+SHARE_FILTER_BLOCK = f"""\
+            {SHARE_MARKER}
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
 """
 
 APPLE_MUSIC_USAGE = (
@@ -207,6 +223,8 @@ def patch_android_manifest() -> None:
     if not activity.endswith("MainActivity") and activity != "com.ryanheise.audioservice.AudioServiceActivity":
         fail(f"AndroidManifest: unexpected activity name {activity!r}")
 
+    text = patch_share_intent(text, want_share=want_internet)
+
     # Service + media button receiver, inserted before </application>.
     if "</application>" not in text:
         fail("AndroidManifest: </application> not found")
@@ -221,6 +239,51 @@ def patch_android_manifest() -> None:
         text = re.sub(r"([ \t]*)</application>", lambda mm: blocks + mm.group(0), text, count=1)
 
     write_if_changed(path, old, text)
+
+
+def patch_share_intent(text: str, want_share: bool) -> str:
+    """Main activity: launchMode and the "Share to Cassette" intent-filter.
+
+    YouTube build: launchMode="singleTask" (the plugin README's choice: a share
+    goes to the running Cassette via onNewIntent instead of starting a second
+    activity on top of the sharing app, which would fight over audio_service's
+    single cached Flutter engine) plus an ACTION_SEND text/plain filter.
+    Other builds: the template's singleTop and no share filter (removed if a
+    previous YouTube run added it, so switching builds locally is safe).
+    """
+    m = re.search(r'<activity\b[^>]*android:name="[^"]*MainActivity"[^>]*>', text)
+    if not m:
+        m = re.search(r'<activity\b[^>]*android:name="com\.ryanheise\.audioservice\.AudioServiceActivity"[^>]*>', text)
+    if not m:
+        fail("AndroidManifest: main <activity> start tag not found")
+    tag = set_attr(m.group(0), "android:launchMode", "singleTask" if want_share else "singleTop")
+    text = text[: m.start()] + tag + text[m.end():]
+    tag_end = m.start() + len(tag)
+
+    close = text.find("</activity>", tag_end)
+    if close == -1:
+        fail("AndroidManifest: </activity> for the main activity not found")
+    body = text[tag_end:close]
+
+    if want_share:
+        if SHARE_MARKER not in body:
+            # Insert before the closing tag, keeping its indentation intact.
+            line_start = text.rfind("\n", 0, close) + 1
+            if text[line_start:close].strip() == "":
+                text = text[:line_start] + SHARE_FILTER_BLOCK + text[line_start:]
+            else:
+                text = text[:close] + "\n" + SHARE_FILTER_BLOCK + text[close:]
+            note("AndroidManifest: added ACTION_SEND text/plain intent-filter (Share to Cassette)")
+    else:
+        share = re.compile(
+            r"[ \t]*" + re.escape(SHARE_MARKER) + r"\s*<intent-filter>.*?</intent-filter>[ \t]*\n?",
+            re.S,
+        )
+        new_body, n = share.subn("", body)
+        if n:
+            text = text[:tag_end] + new_body + text[close:]
+            note("AndroidManifest: removed Share to Cassette intent-filter")
+    return text
 
 
 def write_data_extraction_rules() -> None:

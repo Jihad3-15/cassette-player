@@ -28,6 +28,11 @@ dependencies:
   youtube_explode_dart: ^3.1.0
   # MP3 conversion for YouTube imports (LGPL audio-only FFmpeg build).
   ffmpeg_kit_flutter_new_audio: ">=2.0.0 <6.0.0"
+  # "Share to Cassette" (Android, YouTube build only). Present in every build,
+  # but only the YouTube build registers the share intent-filter
+  # (tool/patch_platforms.py) and listens (lib/youtube/share_listener.dart).
+  # 1.9.0 needs Flutter >= 3.38; 1.8.1 is the fallback for older SDKs.
+  receive_sharing_intent: ">=1.8.1 <2.0.0"
 
 dev_dependencies:
   flutter_test:
