@@ -230,7 +230,7 @@ jobs:
   release:
     name: Publish 'latest' release
     runs-on: ubuntu-latest
-    needs: [android, ios]
+    needs: [android, ios, android-youtube, ios-youtube]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: write
@@ -245,11 +245,23 @@ jobs:
           name: cassette-ios-unsigned
           path: dist/ios
 
+      - uses: actions/download-artifact@v7
+        with:
+          name: cassette-android-youtube
+          path: dist/android-youtube
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: cassette-ios-youtube-unsigned
+          path: dist/ios-youtube
+
       - name: Rename files
         run: |
           mkdir -p release
           mv dist/android/app-release.apk release/Cassette.apk
           mv dist/ios/cassette-unsigned.ipa release/Cassette-unsigned.ipa
+          mv dist/android-youtube/Cassette-YouTube.apk release/Cassette-YouTube.apk
+          mv dist/ios-youtube/Cassette-YouTube-unsigned.ipa release/Cassette-YouTube-unsigned.ipa
           ls -l release
 
       - name: Write release notes
@@ -257,8 +269,13 @@ jobs:
           cat > release/NOTES.md <<'EOF'
           Automatic build of the latest commit on `main`.
 
+          **Which file?** `Cassette` is the standard app. `Cassette-YouTube` is the
+          same app plus "Add from YouTube link" (save audio as MP3). Only save
+          audio you have the right to. Both use the same app ID, so uninstall one
+          before installing the other.
+
           **Android**
-          1. Open this page on your phone and tap **Cassette.apk**.
+          1. Open this page on your phone and tap **Cassette.apk** or **Cassette-YouTube.apk**.
           2. When asked, allow your browser to *install unknown apps*, then tap Install.
 
           **iPhone**
@@ -282,4 +299,6 @@ jobs:
             --title "Cassette (latest build)" \
             --notes-file release/NOTES.md \
             release/Cassette.apk \
-            release/Cassette-unsigned.ipa
+            release/Cassette-unsigned.ipa \
+            release/Cassette-YouTube.apk \
+            release/Cassette-YouTube-unsigned.ipa
