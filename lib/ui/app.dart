@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../core/features.dart';
-import '../youtube/share_listener.dart';
 import 'home_page.dart';
 import 'theme.dart';
 
@@ -19,11 +17,7 @@ class CassetteApp extends StatelessWidget {
       theme: buildCassetteTheme(Brightness.light),
       darkTheme: buildCassetteTheme(Brightness.dark),
       themeMode: ThemeMode.system,
-      // YouTube build: "Share to Cassette" opens the Add-from-YouTube sheet.
-      // The listener sits inside the Navigator so it can show the sheet.
-      home: kYouTubeImport
-          ? const YouTubeShareListener(child: HomePage())
-          : const HomePage(),
+      home: const HomePage(),
     );
   }
 }

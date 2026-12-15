@@ -44,6 +44,8 @@ ANDROID_PERMISSIONS = [
     "android.permission.WAKE_LOCK",
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+    # Android 13+: lets the playback notification (pull-down controls) show.
+    "android.permission.POST_NOTIFICATIONS",
 ]
 
 SERVICE_BLOCK = """\
@@ -286,6 +288,43 @@ def patch_share_intent(text: str, want_share: bool) -> str:
     return text
 
 
+# Notification icon for the playback controls. Android draws a notification's
+# small icon as a one-colour silhouette; the full-colour adaptive app icon
+# can't be used there (some phones reject the notification entirely, so the
+# pull-down controls never appear). Referenced from lib/playback/audio_init.dart
+# as 'drawable/ic_stat_cassette'.
+NOTIFICATION_ICON = """\
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M4,5h16a2,2 0 0 1 2,2v10a2,2 0 0 1 -2,2h-16a2,2 0 0 1 -2,-2v-10a2,2 0 0 1 2,-2z M6,11a2,2 0 1 0 4,0a2,2 0 1 0 -4,0z M14,11a2,2 0 1 0 4,0a2,2 0 1 0 -4,0z M7.5,19l1.5,-3h6l1.5,3z" />
+</vector>
+"""
+
+# Keeps the icon in release builds: it is only referenced by name from Dart,
+# so the resource shrinker would otherwise remove it.
+KEEP_XML = """\
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_cassette" />
+"""
+
+
+def write_resource(rel: str, content: str) -> None:
+    path = ROOT / rel
+    if path.is_file() and path.read_text(encoding="utf-8") == content:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    note(f"wrote {path.relative_to(ROOT)}")
+
+
 def write_data_extraction_rules() -> None:
     path = ROOT / "android/app/src/main/res/xml/data_extraction_rules.xml"
     if path.is_file() and path.read_text(encoding="utf-8") == DATA_EXTRACTION_RULES:
@@ -293,6 +332,19 @@ def write_data_extraction_rules() -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(DATA_EXTRACTION_RULES, encoding="utf-8")
     note(f"wrote {path.relative_to(ROOT)}")
+
+
+MAIN_ACTIVITY_BODY = """class MainActivity : AudioServiceActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+        }
+    }
+}"""
 
 
 def patch_main_activity() -> None:
@@ -327,6 +379,27 @@ def patch_main_activity() -> None:
                 if n != 1:
                     fail(f"{path.relative_to(ROOT)}: package line not found")
             note(f"{path.relative_to(ROOT)}: import AudioServiceActivity")
+        if "POST_NOTIFICATIONS" not in text:
+            # Android 13+ hides an app's notifications until it asks for this
+            # permission, so ask once at launch (Android stops asking after the
+            # user declines twice).
+            text, n = re.subn(
+                r"class MainActivity : AudioServiceActivity\(\)[ \t]*(\{\s*\})?",
+                MAIN_ACTIVITY_BODY,
+                text,
+                count=1,
+            )
+            if n != 1:
+                fail(f"{path.relative_to(ROOT)}: MainActivity class line not found")
+            for imp in ("android.Manifest", "android.content.pm.PackageManager",
+                        "android.os.Build", "android.os.Bundle"):
+                if f"import {imp}\n" not in text:
+                    text = text.replace(
+                        "import com.ryanheise.audioservice.AudioServiceActivity",
+                        f"import {imp}\nimport com.ryanheise.audioservice.AudioServiceActivity",
+                        1,
+                    )
+            note(f"{path.relative_to(ROOT)}: request notification permission on Android 13+")
         write_if_changed(path, old, text)
     else:
         path = java[0]
@@ -485,6 +558,8 @@ def main() -> None:
     print("patch_platforms: Android")
     patch_android_manifest()
     write_data_extraction_rules()
+    write_resource("android/app/src/main/res/drawable/ic_stat_cassette.xml", NOTIFICATION_ICON)
+    write_resource("android/app/src/main/res/raw/keep.xml", KEEP_XML)
     patch_main_activity()
     patch_min_sdk()
     patch_compile_sdk()

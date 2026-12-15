@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
+import '../playback/audio_init.dart';
 import 'backgrounds/background_layer.dart';
 import 'backgrounds/background_picker_page.dart';
 import 'backgrounds/background_store.dart';
 import 'widgets/library_builder.dart';
 
-/// App settings. Currently: backgrounds for the home screen and playlists.
+/// App settings: backgrounds for the home screen and playlists, and the
+/// status of the lock screen / notification controls.
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
 
@@ -56,6 +58,19 @@ class SettingsPage extends StatelessWidget {
                     onTap: () =>
                         openPlaylistBackgroundPicker(context, p.id, p.name),
                   ),
+                const _Header('Playback'),
+                ListTile(
+                  leading: Icon(audioBackgroundError == null
+                      ? Icons.check_circle_outline
+                      : Icons.error_outline),
+                  title: const Text('Lock screen & notification controls'),
+                  subtitle: Text(audioBackgroundError == null
+                      ? 'On. While music plays, swipe down from the top of the '
+                          'screen for play/pause and skip. If they don\'t show, '
+                          'allow notifications for Cassette in your phone\'s '
+                          'Settings > Apps > Cassette > Notifications.'
+                      : 'Not available: $audioBackgroundError'),
+                ),
                 const SizedBox(height: 24),
               ],
             );
